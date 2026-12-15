@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>3.39.0</Version>
+    <Version>3.39.1</Version>
     <!-- A second, independent source checkout can live under the project directory. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);BCC PlugIn\**</DefaultItemExcludes>
     <TargetFramework>net48</TargetFramework>
@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.Management" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>

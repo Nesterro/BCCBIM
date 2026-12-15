@@ -22,10 +22,14 @@ namespace BCCPlugIn
             bool merge = settings.CombineSheets && items.Count > 1;
             string qpdf = merge ? FindQpdf() : null;
             var destinations = SheetExportEngine.PdfPaths(doc, items, outputDir, settings, profile);
-            string token = "BIMBCC_" + Guid.NewGuid().ToString("N");
-            string work = Path.Combine(Path.GetTempPath(), token);
+            string id = Guid.NewGuid().ToString("N");
+            string token = "BIMBCC_" + id;
+            // Revit's per-session temp path can truncate the job title in the
+            // PostScript header. Keep the sheet number and unique token together.
+            string temp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp");
+            string work = Path.Combine(Directory.Exists(temp) ? temp : Path.GetTempPath(), token);
             var pages = Enumerable.Range(1, items.Count)
-                .Select(i => Path.Combine(work, $"{token}_{i:D5}.pdf")).ToArray();
+                .Select(i => Path.Combine(work, $"BIMBCC_{i:D5}_{id.Substring(0, 8)}.pdf")).ToArray();
             string combined = Path.Combine(work, token + "_combined.pdf");
             Directory.CreateDirectory(work);
             try
@@ -69,40 +73,55 @@ namespace BCCPlugIn
             Directory.Delete(work);
         }
 
-        internal static void WaitForPdf(string file, Action refresh)
+        internal static void WaitForPdf(string file, DateTime submitted, Action<bool> refresh)
         {
             var timer = Stopwatch.StartNew();
+            long checkAssistant = 150;
             while (timer.Elapsed < TimeSpan.FromMinutes(2))
             {
-                try
+                if (IsCompletePdf(file)) return;
+                if (timer.ElapsedMilliseconds >= checkAssistant)
                 {
-                    using (var input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
-                    {
-                        if (input.Length >= 10)
-                        {
-                            var bytes = new byte[Math.Min(1024L, input.Length)];
-                            input.Read(bytes, 0, 5);
-                            if (Encoding.ASCII.GetString(bytes, 0, 5) != "%PDF-")
-                                throw new InvalidDataException("Драйвер вернул файл другого формата.");
-                            input.Seek(-bytes.Length, SeekOrigin.End);
-                            int count = input.Read(bytes, 0, bytes.Length);
-                            if (Encoding.ASCII.GetString(bytes, 0, count).Contains("%%EOF")) return;
-                        }
-                    }
+                    if (Pdf24JobRecovery.TrySave(file, submitted, () => refresh(true))) return;
+                    checkAssistant = timer.ElapsedMilliseconds + 500;
                 }
-                catch (IOException) { } // The spooler/driver may still be writing.
                 Thread.Sleep(150);
-                refresh();
+                refresh(false);
             }
             throw new TimeoutException("PDF24 не завершил сохранение за 2 минуты. Проверьте очередь PDF24.");
         }
 
-        private static string FindQpdf()
+        internal static bool IsCompletePdf(string file)
+        {
+            if (!File.Exists(file)) return false;
+            try
+            {
+                using (var input = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    if (input.Length < 10) return false;
+                    var bytes = new byte[Math.Min(1024L, input.Length)];
+                    input.Read(bytes, 0, 5);
+                    if (Encoding.ASCII.GetString(bytes, 0, 5) != "%PDF-")
+                        throw new InvalidDataException("Драйвер вернул файл другого формата.");
+                    input.Seek(-bytes.Length, SeekOrigin.End);
+                    int count = input.Read(bytes, 0, bytes.Length);
+                    return Encoding.ASCII.GetString(bytes, 0, count).Contains("%%EOF");
+                }
+            }
+            catch (IOException) { return false; } // The spooler/driver may still be writing.
+        }
+
+        internal static string ToolPath(string relativePath)
         {
             var root = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\PDF24", "InstallDir", null) as string;
             if (string.IsNullOrWhiteSpace(root))
                 root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PDF24");
-            string exe = Path.Combine(root, "qpdf", "bin", "qpdf.exe");
+            return Path.Combine(root, relativePath);
+        }
+
+        private static string FindQpdf()
+        {
+            string exe = ToolPath(@"qpdf\bin\qpdf.exe");
             if (!File.Exists(exe))
                 throw new InvalidOperationException("Для общего PDF нужен qpdf из комплекта PDF24 Creator. Можно сохранить листы отдельно.");
             return exe;

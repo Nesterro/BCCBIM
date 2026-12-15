@@ -1,4 +1,4 @@
-# =====================================================================
+﻿# =====================================================================
 # BIMBCC PlugIn | Automated Test Suite (Автоматическое тестирование)
 # =====================================================================
 
@@ -21,12 +21,12 @@ function Assert-Test([string]$testName, [scriptblock]$action) {
     try {
         & $action
         Write-Host "PASSED!" -ForegroundColor Green
-        $global:passed++
+        $script:passed++
     }
     catch {
         Write-Host "FAILED!" -ForegroundColor Red
         Write-Host "       Error: $_" -ForegroundColor DarkRed
-        $global:failed++
+        $script:failed++
     }
 }
 
@@ -71,7 +71,7 @@ Assert-Test "3. Inspect BCCPlugIn.dll Assembly Types" {
     $dllPath = "$projectDir\bin\Release\BCCPlugIn.dll"
 
     $binDir = "$projectDir\bin\Release"
-    $nugetDir = "$env:USERPROFILE\.nuget\packages"
+    $nugetDir = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { "$env:USERPROFILE\.nuget\packages" }
     $resolveHandler = [System.ResolveEventHandler]{
         param($s, $e)
         $shortName = $e.Name.Split(',')[0]
@@ -158,6 +158,34 @@ Assert-Test "6. Verify BCCPlugIn.addin XML Manifest Syntax" {
     
     if ($xml.RevitAddIns.AddIn.Name -notlike "*BCC*") {
         throw "Addin name mismatch in manifest. Expected name to contain 'BCC'"
+    }
+}
+
+Assert-Test "7. Match only a single PDF24 Assistant job belonging to this sheet" {
+    $dll = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$projectDir\bin\Release\BCCPlugIn.dll"))
+    $flags = [Reflection.BindingFlags]'NonPublic, Static'
+    $matchJob = $dll.GetType('BCCPlugIn.Pdf24JobRecovery').GetMethod('MatchJob', $flags)
+    $tool = $dll.GetType('BCCPlugIn.GostPdfBatch').GetMethod('ToolPath', $flags)
+    $exe = $tool.Invoke($null, @('pdf24-Assistant.exe'))
+    $dir = 'C:\Печать ГОСТ\BIMBCC_9c951308aaa34c2c97315a1e923a5ae0'
+    $name = 'BIMBCC_9c951308aaa34c2c97315a1e923a5ae0_00001'
+    $target = "$dir\$name.pdf"
+    $source = 'C:\Users\TESTUS~1\AppData\Local\Temp\PDF24\1_2_3.ps'
+    $command = '"{0}" -deleteFile -dir "{1}" -name "{2}" -serviceName "PDF" -owner "{3}" "{4}"' -f $exe,$dir,$name,[Environment]::UserName,$source
+    if ($matchJob.Invoke($null, @($command,$target)) -ne $source) { throw 'Own print job was not recognised.' }
+    $invalid = @(
+        $command.Replace($dir, "$dir-other")
+        $command.Replace('_00001', '_00002')
+        $command.Replace('"PDF"', '"AnotherQueue"')
+        $command.Replace('-owner "', '-owner "Other-')
+        $command.Replace($exe, 'C:\Other\pdf24-Assistant.exe')
+        $command.Replace('.ps"', '.pdf"')
+        $command.Replace('\PDF24\1_2_3.ps', '\Other\1_2_3.ps')
+        $command.Replace($source, '\\server\PDF24\1.ps')
+        ($command + ' "C:\Temp\PDF24\another.ps"')
+    )
+    foreach ($candidate in $invalid) {
+        if ($null -ne $matchJob.Invoke($null, @($candidate,$target))) { throw 'Unexpected job matched.' }
     }
 }
 

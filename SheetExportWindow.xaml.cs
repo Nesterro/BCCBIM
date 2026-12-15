@@ -517,10 +517,7 @@ namespace BCCPlugIn
                 return;
             }
 
-            var openFolder = MessageBox.Show(this,
-                $"Экспорт завершён. Листов в комплекте — {selectedItems.Count}.\n{TxtStatus.Text}\n\n{outDir}\n\nОткрыть папку с файлами?",
-                "BIMBCC | Экспорт листов", MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (openFolder == MessageBoxResult.Yes)
+            if (ChkOpenOutputDir.IsChecked == true)
             {
                 try
                 {

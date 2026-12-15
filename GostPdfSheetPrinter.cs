@@ -96,9 +96,11 @@ namespace BCCPlugIn
                                 ConfigurePaper(doc, manager.PrintSetup, job.Paper, job.Landscape, settings);
                             manager.PrintToFileName = paths[i];
                             manager.Apply();
+                            var submitted = DateTime.UtcNow;
                             if (!manager.SubmitPrint(job.Sheet))
                                 throw new InvalidOperationException("Revit не отправил лист в PDF24.");
-                            GostPdfBatch.WaitForPdf(paths[i], () => onProgress?.Invoke(label, percent));
+                            GostPdfBatch.WaitForPdf(paths[i], submitted, recovering =>
+                                onProgress?.Invoke(recovering ? label + " • Сохранение через DocTool" : label, percent));
                             previous = job;
                         }
                         catch (Exception e)

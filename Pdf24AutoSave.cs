@@ -25,11 +25,13 @@ namespace BCCPlugIn
                 if (!ownsMutex)
                     throw new InvalidOperationException("Другая сессия BIMBCC уже печатает через PDF24.");
 
+                using (var defaults = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\PDF24"))
                 using (var machine = Registry.LocalMachine.OpenSubKey(Service))
                 {
+                    var user = machine?.GetValue("AutoSaveUser", defaults?.GetValue("AutoSaveUser", "")) as string;
                     if (machine == null || Convert.ToInt32(machine.GetValue("NoUserOverride", 0)) != 0 ||
-                        Convert.ToInt32(machine.GetValue("AutoSaveAsService", 0)) != 0 ||
-                        Convert.ToInt32(machine.GetValue("AutoSaveUseUser", 0)) != 0)
+                        Convert.ToInt32(machine.GetValue("AutoSaveAsService", defaults?.GetValue("AutoSaveAsService", 0))) != 0 ||
+                        Convert.ToInt32(machine.GetValue("AutoSaveUseUser", string.IsNullOrEmpty(user) ? 0 : 1)) != 0)
                         throw new InvalidOperationException("Для принтера PDF24 недоступно пользовательское автосохранение.");
                 }
                 key = Registry.CurrentUser.OpenSubKey(Service, true);
