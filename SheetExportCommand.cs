@@ -24,10 +24,10 @@ namespace BCCPlugIn
                 UIDocument uidoc = uiapp.ActiveUIDocument;
                 Document doc = uidoc?.Document;
 
-                if (doc == null)
+                if (doc == null || doc.IsFamilyDocument)
                 {
-                    TaskDialog.Show("Ошибка", "Нет активного документа Revit. Пожалуйста, откройте проект перед запуском экспорта.");
-                    return Result.Failed;
+                    TaskDialog.Show("BIMBCC | Экспорт листов", "Для экспорта листов откройте проект Revit.");
+                    return Result.Cancelled;
                 }
 
                 SheetExportWindow window = new SheetExportWindow(uiapp);
@@ -41,13 +41,11 @@ namespace BCCPlugIn
                     catch { }
                 }
 
-                window.ShowDialog();
-                return Result.Succeeded;
+                return window.ShowDialog() == true ? Result.Succeeded : Result.Cancelled;
             }
             catch (Exception ex)
             {
-                TaskDialog.Show("Ошибка BIMBCC ProSheets", $"Произошла ошибка при запуске модуля:\n\n{ex.Message}\n\nСтек вызова:\n{ex.StackTrace}");
-                message = ex.Message;
+                message = "Не удалось открыть экспорт листов BIMBCC. " + ex.Message;
                 return Result.Failed;
             }
         }

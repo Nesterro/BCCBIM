@@ -4,8 +4,8 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
-        Title="BIMBCC | Экспорт листов (ProSheets)" Height="720" Width="1000"
-        WindowStartupLocation="CenterScreen"
+        Title="BIMBCC | Экспорт листов" Height="720" Width="1000"
+        WindowStartupLocation="CenterOwner"
         Background="#F5F6F8"
         FontFamily="Segoe UI" FontSize="13">
 
@@ -70,7 +70,7 @@
         </Style>
     </Window.Resources>
 
-    <Grid Margin="16">
+    <Grid x:Name="ExportContent" Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -86,8 +86,8 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Vertical">
-                    <TextBlock Text="📐 BIMBCC | Единый модуль экспорта листов (ProSheets)" FontSize="16" FontWeight="Bold" Foreground="#0F172A"/>
-                    <TextBlock Text="Пакетный экспорт листов в PDF, DWG, DWF и изображения без искажения шрифтов и кавычек" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
+                    <TextBlock Text="BIMBCC | Экспорт листов" FontSize="16" FontWeight="Bold" Foreground="#0F172A"/>
+                    <TextBlock x:Name="TxtExportHint" TextWrapping="Wrap" FontSize="12" Foreground="#475569" Margin="0,2,0,0"/>
                 </StackPanel>
                 <TextBlock Grid.Column="1" x:Name="TxtSelectionSummary" Text="Выбрано: 0 листов" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#007ACC" Margin="10,0,0,0"/>
             </Grid>
@@ -96,7 +96,7 @@
         <!-- Tabs -->
         <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0">
             <!-- TAB 1: Sheets Selection -->
-            <TabItem Header="📑 Выбор листов и видов">
+            <TabItem Header="📑 Выбор листов">
                 <Grid Margin="0,8,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -117,7 +117,7 @@
                             
                             <ComboBox x:Name="CmbDisciplineFilter" Grid.Column="1" SelectionChanged="CmbDisciplineFilter_SelectionChanged" Height="28" Margin="0,0,10,0"/>
 
-                            <StackPanel Grid.Column="3" Orientation="Horizontal">
+                            <StackPanel Grid.Column="3" Orientation="Horizontal" ToolTip="Кнопки меняют отметки только у показанных листов.">
                                 <Button Content="Выбрать все" Click="BtnSelectAll_Click" Margin="0,0,6,0"/>
                                 <Button Content="Снять выбор" Click="BtnUnselectAll_Click" Margin="0,0,6,0"/>
                                 <Button Content="Инвертировать" Click="BtnInvertSelection_Click"/>
@@ -129,7 +129,7 @@
                     <DataGrid x:Name="GridSheets" Grid.Row="1" AutoGenerateColumns="False" CanUserAddRows="False"
                               Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
                               HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F1F5F9"
-                              RowHeight="28" SelectionMode="Extended">
+                              RowHeight="28" SelectionMode="Extended" CanUserDeleteRows="False">
                         <DataGrid.Columns>
                             <DataGridTemplateColumn Header="✓" Width="36">
                                 <DataGridTemplateColumn.CellTemplate>
@@ -158,16 +158,16 @@
                             <GroupBox.Header>
                                 <CheckBox x:Name="ChkExportPdf" Content="📕 Экспорт в PDF" IsChecked="True" FontWeight="Bold" FontSize="14" Checked="FormatCheckBox_Changed" Unchecked="FormatCheckBox_Changed"/>
                             </GroupBox.Header>
-                            <StackPanel Orientation="Vertical" Margin="0,6,0,0">
+                            <StackPanel Orientation="Vertical" Margin="0,6,0,0" IsEnabled="{Binding IsChecked, ElementName=ChkExportPdf}">
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="200"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Движок экспорта PDF:" VerticalAlignment="Center" Foreground="#475569"/>
-                                    <ComboBox x:Name="CmbPdfEngine" Grid.Column="1" Height="26">
-                                        <ComboBoxItem Content="Встроенный нативный Revit 2024 (Быстрый, точный, без полей)" IsSelected="True"/>
-                                        <ComboBoxItem Content="Виртуальный принтер (PDF24 / Системный)"/>
+                                    <TextBlock Text="Способ создания PDF" VerticalAlignment="Center" Foreground="#475569"/>
+                                    <ComboBox x:Name="CmbPdfEngine" Grid.Column="1" Height="26" SelectionChanged="CmbPdfEngine_SelectionChanged">
+                                        <ComboBoxItem Content="Встроенный экспорт Revit"/>
+                                        <ComboBoxItem x:Name="GostPdfOption" Content="PDF для ГОСТ (PDF24) — GOST Common и ISOCPEUR"/>
                                     </ComboBox>
                                 </Grid>
 
@@ -178,10 +178,10 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Объединение листов:" VerticalAlignment="Center" Foreground="#475569"/>
                                     <StackPanel Grid.Column="1" Orientation="Vertical">
-                                        <StackPanel Orientation="Horizontal">
-                                            <RadioButton x:Name="RadPdfSeparate" Content="Раздельные файлы для каждого листа" IsChecked="True" Checked="PdfCombineRadio_Changed" VerticalAlignment="Center" Margin="0,0,16,0"/>
-                                            <RadioButton x:Name="RadPdfCombine" Content="Объединить в один файл PDF" Checked="PdfCombineRadio_Changed" VerticalAlignment="Center"/>
-                                        </StackPanel>
+                                        <WrapPanel>
+                                            <RadioButton x:Name="RadPdfSeparate" Content="Отдельный PDF для каждого листа" IsChecked="True" Checked="PdfCombineRadio_Changed" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                                            <RadioButton x:Name="RadPdfCombine" Content="Один PDF для всех листов" Checked="PdfCombineRadio_Changed" VerticalAlignment="Center"/>
+                                        </WrapPanel>
                                         <Grid x:Name="PnlCombinedName" Margin="0,6,0,0" Visibility="Collapsed">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="150"/>
@@ -207,7 +207,7 @@
                                 </Grid>
 
                                 <WrapPanel Margin="0,4,0,0">
-                                    <CheckBox x:Name="ChkPdfSanitizeQuotes" Content="Очищать кавычки « » и спецсимволы (QuoteSanitizer)" IsChecked="True" Margin="0,0,20,6"/>
+                                    <CheckBox x:Name="ChkPdfSanitizeQuotes" Content="Заменять кавычки и спецсимволы при экспорте Revit" IsChecked="True" Margin="0,0,20,6"/>
                                     <CheckBox x:Name="ChkPdfHideCrop" Content="Скрывать границы подрезки" IsChecked="True" Margin="0,0,20,6"/>
                                     <CheckBox x:Name="ChkPdfHideRefPlanes" Content="Скрывать опорные плоскости" IsChecked="True" Margin="0,0,20,6"/>
                                     <CheckBox x:Name="ChkPdfHideTags" Content="Скрывать неиспользуемые марки" IsChecked="True" Margin="0,0,20,6"/>

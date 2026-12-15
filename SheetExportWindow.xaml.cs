@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using Visibility = System.Windows.Visibility;
 
 namespace BCCPlugIn
 {
@@ -14,7 +15,10 @@ namespace BCCPlugIn
     {
         private readonly Document _doc;
         private readonly UIApplication _uiApp;
+        private readonly bool _gostAvailable;
         private bool _isInitialized = false;
+        private bool _changingSelection;
+        private bool _exporting;
         public ObservableCollection<SheetExportItem> AllSheets { get; set; } = new ObservableCollection<SheetExportItem>();
         public ObservableCollection<SheetExportItem> FilteredSheets { get; set; } = new ObservableCollection<SheetExportItem>();
 
@@ -26,10 +30,14 @@ namespace BCCPlugIn
             InitializeComponent();
             SetWindowIcon();
 
+            _gostAvailable = GostPdfSheetPrinter.IsAvailable;
+            GostPdfOption.IsEnabled = _gostAvailable;
+            CmbPdfEngine.SelectedIndex = _gostAvailable ? 1 : 0;
             LoadSheets();
             PopulateDisciplines();
             SetDefaultOutputDir();
             _isInitialized = true;
+            UpdateExportOptions();
             UpdateNamingPreviews();
             UpdateSelectionSummary();
         }
@@ -58,11 +66,16 @@ namespace BCCPlugIn
             var sheets = new FilteredElementCollector(_doc)
                 .OfClass(typeof(ViewSheet))
                 .Cast<ViewSheet>()
-                .Where(s => !s.IsTemplate && !s.IsAssemblyView)
+                .Where(s => !s.IsTemplate && !s.IsPlaceholder && s.CanBePrinted)
                 .OrderBy(s => s.SheetNumber)
                 .ToList();
 
             AllSheets.Clear();
+            var uiDoc = _uiApp.ActiveUIDocument;
+            var selectedIds = new HashSet<ElementId>(uiDoc.Selection.GetElementIds());
+            selectedIds.IntersectWith(sheets.Select(s => s.Id));
+            if (selectedIds.Count == 0 && uiDoc.ActiveView is ViewSheet current)
+                selectedIds.Add(current.Id);
 
             foreach (var s in sheets)
             {
@@ -80,6 +93,7 @@ namespace BCCPlugIn
 
                 var item = new SheetExportItem
                 {
+                    IsSelected = selectedIds.Contains(s.Id),
                     SheetId = s.Id,
                     SheetNumber = s.SheetNumber ?? string.Empty,
                     SheetName = s.Name ?? string.Empty,
@@ -87,12 +101,11 @@ namespace BCCPlugIn
                     CurrentRevision = revStr
                 };
 
-                // Detect paper dimensions from title block
                 DetectSheetDimensions(s, item);
 
                 item.PropertyChanged += (sender, e) =>
                 {
-                    if (e.PropertyName == nameof(SheetExportItem.IsSelected))
+                    if (!_changingSelection && e.PropertyName == nameof(SheetExportItem.IsSelected))
                     {
                         UpdateSelectionSummary();
                     }
@@ -110,7 +123,7 @@ namespace BCCPlugIn
             foreach (var name in paramNames)
             {
                 var p = sheet.LookupParameter(name);
-                if (p != null && p.HasValue && !string.IsNullOrWhiteSpace(p.AsString()))
+                if (p != null && p.StorageType == StorageType.String && p.HasValue && !string.IsNullOrWhiteSpace(p.AsString()))
                 {
                     return p.AsString().Trim();
                 }
@@ -127,33 +140,15 @@ namespace BCCPlugIn
             return "Общие";
         }
 
-        private void DetectSheetDimensions(ViewSheet sheet, SheetExportItem item)
+        private static void DetectSheetDimensions(ViewSheet sheet, SheetExportItem item)
         {
-            try
-            {
-                var titleBlocks = new FilteredElementCollector(sheet.Document, sheet.Id)
-                    .OfCategory(BuiltInCategory.OST_TitleBlocks)
-                    .OfClass(typeof(FamilyInstance))
-                    .Cast<FamilyInstance>()
-                    .ToList();
-
-                foreach (var tb in titleBlocks)
-                {
-                    Parameter pW = tb.get_Parameter(BuiltInParameter.SHEET_WIDTH);
-                    Parameter pH = tb.get_Parameter(BuiltInParameter.SHEET_HEIGHT);
-                    if (pW != null && pH != null)
-                    {
-                        double w = pW.AsDouble() * 304.8;
-                        double h = pH.AsDouble() * 304.8;
-                        item.WidthMm = w;
-                        item.HeightMm = h;
-                        item.Orientation = w >= h ? "Альбомная" : "Книжная";
-                        item.PaperSizeName = FormatHelper.GetPaperFormatName(w, h);
-                        break;
-                    }
-                }
-            }
-            catch { }
+            var bounds = sheet.Outline;
+            double w = UnitUtils.ConvertFromInternalUnits(bounds.Max.U - bounds.Min.U, UnitTypeId.Millimeters);
+            double h = UnitUtils.ConvertFromInternalUnits(bounds.Max.V - bounds.Min.V, UnitTypeId.Millimeters);
+            item.WidthMm = w;
+            item.HeightMm = h;
+            item.Orientation = w >= h ? "Альбомная" : "Книжная";
+            item.PaperSizeName = FormatHelper.GetPaperFormatName(w, h);
         }
 
         private void PopulateDisciplines()
@@ -217,49 +212,47 @@ namespace BCCPlugIn
         private void CmbDisciplineFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!_isInitialized) return;
-            string selectedDiscipline = CmbDisciplineFilter?.SelectedItem as string;
-            if (!string.IsNullOrEmpty(selectedDiscipline))
-            {
-                if (selectedDiscipline == "Все разделы")
-                {
-                    foreach (var item in AllSheets) item.IsSelected = true;
-                }
-                else
-                {
-                    foreach (var item in AllSheets)
-                    {
-                        item.IsSelected = (item.Discipline == selectedDiscipline);
-                    }
-                }
-            }
             ApplyFilter();
+        }
+
+        private void CmbPdfEngine_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isInitialized) UpdateExportOptions();
         }
 
         private void PdfCombineRadio_Changed(object sender, RoutedEventArgs e)
         {
-            if (!_isInitialized || PnlCombinedName == null) return;
-            PnlCombinedName.Visibility = (RadPdfCombine?.IsChecked == true) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+            if (_isInitialized) UpdateExportOptions();
         }
 
         private void BtnSelectAll_Click(object sender, RoutedEventArgs e)
         {
-            if (FilteredSheets == null) return;
-            foreach (var s in FilteredSheets) s.IsSelected = true;
-            UpdateSelectionSummary();
+            ChangeVisibleSelection(true);
         }
 
         private void BtnUnselectAll_Click(object sender, RoutedEventArgs e)
         {
-            if (FilteredSheets == null) return;
-            foreach (var s in FilteredSheets) s.IsSelected = false;
-            UpdateSelectionSummary();
+            ChangeVisibleSelection(false);
         }
 
         private void BtnInvertSelection_Click(object sender, RoutedEventArgs e)
         {
-            if (FilteredSheets == null) return;
-            foreach (var s in FilteredSheets) s.IsSelected = !s.IsSelected;
-            UpdateSelectionSummary();
+            ChangeVisibleSelection(null);
+        }
+
+        private void ChangeVisibleSelection(bool? selected)
+        {
+            _changingSelection = true;
+            try
+            {
+                foreach (var sheet in FilteredSheets)
+                    sheet.IsSelected = selected ?? !sheet.IsSelected;
+            }
+            finally
+            {
+                _changingSelection = false;
+                UpdateSelectionSummary();
+            }
         }
 
         private void UpdateSelectionSummary()
@@ -269,7 +262,9 @@ namespace BCCPlugIn
             int total = AllSheets.Count;
             if (TxtSelectionSummary != null)
             {
-                TxtSelectionSummary.Text = $"Выбрано: {selectedCount} из {total} листов";
+                int hidden = selectedCount - FilteredSheets.Count(s => s.IsSelected);
+                TxtSelectionSummary.Text = $"Выбрано {selectedCount} из {total}" +
+                    (hidden > 0 ? $" · вне фильтра {hidden}" : "");
             }
         }
 
@@ -295,8 +290,9 @@ namespace BCCPlugIn
             profile.Pdf.CombineSheets = RadPdfCombine?.IsChecked == true;
             string customCombined = TxtCombinedPdfName?.Text?.Trim();
             profile.Pdf.CombinedFileName = !string.IsNullOrEmpty(customCombined) ? customCombined : "Комплект чертежей";
-            profile.Pdf.ColorDepth = CmbPdfColor != null ? (ColorDepthType)Math.Max(0, CmbPdfColor.SelectedIndex) : ColorDepthType.Color;
-            profile.Pdf.SanitizeQuotesAndSymbols = ChkPdfSanitizeQuotes?.IsChecked == true;
+            profile.Pdf.ColorDepth = CmbPdfColor.SelectedIndex == 1 ? ColorDepthType.GrayScale
+                : CmbPdfColor.SelectedIndex == 2 ? ColorDepthType.BlackLine : ColorDepthType.Color;
+            profile.Pdf.SanitizeQuotesAndSymbols = profile.Pdf.UseNativeEngine && ChkPdfSanitizeQuotes.IsChecked == true;
             profile.Pdf.HideCropBoundaries = ChkPdfHideCrop?.IsChecked == true;
             profile.Pdf.HideReferencePlane = ChkPdfHideRefPlanes?.IsChecked == true;
             profile.Pdf.HideUnreferencedViewTags = ChkPdfHideTags?.IsChecked == true;
@@ -365,15 +361,35 @@ namespace BCCPlugIn
 
         private void FormatCheckBox_Changed(object sender, RoutedEventArgs e)
         {
-            if (!_isInitialized) return;
-            int formatCount = (ChkExportPdf?.IsChecked == true ? 1 : 0) +
-                              (ChkExportDwg?.IsChecked == true ? 1 : 0) +
-                              (ChkExportDwf?.IsChecked == true ? 1 : 0) +
-                              (ChkExportImg?.IsChecked == true ? 1 : 0);
-            if (TxtStatus != null)
+            if (_isInitialized) UpdateExportOptions();
+        }
+
+        private void UpdateExportOptions()
+        {
+            bool gost = CmbPdfEngine.SelectedIndex == 1;
+            bool combine = RadPdfCombine.IsChecked == true;
+            PnlCombinedName.Visibility = combine ? Visibility.Visible : Visibility.Collapsed;
+            ChkPdfSanitizeQuotes.IsEnabled = !gost;
+            ChkPdfSanitizeQuotes.Visibility = gost ? Visibility.Collapsed : Visibility.Visible;
+
+            var formats = new List<string>();
+            if (ChkExportPdf.IsChecked == true)
             {
-                TxtStatus.Text = $"Выбрано форматов для экспорта: {formatCount}";
+                formats.Add((gost ? "PDF для ГОСТ" : "PDF Revit") + (combine ? " · один файл" : " · по листам"));
+                TxtExportHint.Text = gost
+                    ? "Формат и ориентация подбираются для каждого листа. До конца экспорта не отправляйте другие задания в PDF24."
+                    : _gostAvailable
+                        ? "Для GOST Common и ISOCPEUR выберите «PDF для ГОСТ» на вкладке «Форматы экспорта»."
+                        : "PDF24 недоступен. Встроенный экспорт Revit может исказить символы в GOST Common и ISOCPEUR.";
             }
+            else
+            {
+                TxtExportHint.Text = "Отметьте листы и выберите папку сохранения.";
+            }
+            if (ChkExportDwg.IsChecked == true) formats.Add("DWG");
+            if (ChkExportDwf.IsChecked == true) formats.Add("DWF / DWFx");
+            if (ChkExportImg.IsChecked == true) formats.Add("Изображения");
+            TxtStatus.Text = formats.Count == 0 ? "Выберите формат экспорта" : string.Join("   /   ", formats);
         }
 
         private void BtnBrowseOutput_Click(object sender, RoutedEventArgs e)
@@ -391,7 +407,12 @@ namespace BCCPlugIn
         private void BtnCancel_Click(object sender, RoutedEventArgs e)
         {
             DialogResult = false;
-            Close();
+        }
+
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            base.OnClosing(e);
+            if (_exporting) e.Cancel = true;
         }
 
         private void BtnExport_Click(object sender, RoutedEventArgs e)
@@ -427,88 +448,94 @@ namespace BCCPlugIn
                 }
             }
 
-            Hide();
-
-            var progress = new ProgressWindow();
-            progress.SetHeaderTitle("Экспорт листов (ProSheets)");
-            var progressHelper = new System.Windows.Interop.WindowInteropHelper(progress);
-            progressHelper.Owner = _uiApp.MainWindowHandle;
-            progress.Show();
-
             int totalOperations = 0;
             if (profile.Pdf.IsEnabled) totalOperations++;
             if (profile.Dwg.IsEnabled) totalOperations++;
             if (profile.Dwf.IsEnabled) totalOperations++;
             if (profile.Img.IsEnabled) totalOperations++;
 
+            var progress = new ProgressWindow { Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+            progress.SetHeaderTitle("Экспорт листов");
+            progress.Closing += (s, args) => args.Cancel = _exporting;
+            int completed = 0;
+            void Report(string status, double percent)
+            {
+                double withinStep = Math.Max(0, Math.Min(100, percent));
+                progress.UpdateProgress(status, (completed * 100 + withinStep) / totalOperations);
+            }
+
+            // Keep ShowDialog active so a retry remains in the original Revit command.
+            _exporting = true;
+            ExportContent.IsEnabled = false;
+            Exception failure = null;
             try
             {
+                progress.Show();
                 if (profile.Pdf.IsEnabled)
                 {
-                    progress.UpdateProgress("Экспорт в PDF...", 10);
-                    SheetExportEngine.ExportPdfNative(_doc, selectedItems, outDir, profile.Pdf, profile, (msg, pct) =>
-                    {
-                        progress.UpdateProgress(msg, pct);
-                    });
+                    Report(profile.Pdf.UseNativeEngine ? "Экспорт PDF из Revit…" : "Подготовка печати через PDF24…", 0);
+                    SheetExportEngine.ExportPdf(_doc, selectedItems, outDir, profile.Pdf, profile, Report);
+                    completed++;
                 }
 
                 if (profile.Dwg.IsEnabled)
                 {
-                    progress.UpdateProgress("Экспорт в DWG...", 40);
-                    SheetExportEngine.ExportDwg(_doc, selectedItems, outDir, profile.Dwg, profile, (msg, pct) =>
-                    {
-                        progress.UpdateProgress(msg, pct);
-                    });
+                    Report("Экспорт в DWG…", 0);
+                    SheetExportEngine.ExportDwg(_doc, selectedItems, outDir, profile.Dwg, profile, Report);
+                    completed++;
                 }
 
                 if (profile.Dwf.IsEnabled)
                 {
-                    progress.UpdateProgress("Экспорт в DWF...", 70);
-                    SheetExportEngine.ExportDwf(_doc, selectedItems, outDir, profile.Dwf, profile, (msg, pct) =>
-                    {
-                        progress.UpdateProgress(msg, pct);
-                    });
+                    Report("Экспорт в DWF…", 0);
+                    SheetExportEngine.ExportDwf(_doc, selectedItems, outDir, profile.Dwf, profile, Report);
+                    completed++;
                 }
 
                 if (profile.Img.IsEnabled)
                 {
-                    progress.UpdateProgress("Экспорт изображений...", 90);
-                    SheetExportEngine.ExportImages(_doc, selectedItems, outDir, profile.Img, profile, (msg, pct) =>
-                    {
-                        progress.UpdateProgress(msg, pct);
-                    });
+                    Report("Экспорт изображений…", 0);
+                    SheetExportEngine.ExportImages(_doc, selectedItems, outDir, profile.Img, profile, Report);
+                    completed++;
                 }
-
-                progress.Close();
-
-                var openFolderResult = MessageBox.Show(
-                    $"Экспорт успешно завершен!\n\nЭкспортировано листов: {selectedItems.Count}\n\nОткрыть папку с файлами?",
-                    "BIMBCC | Экспорт листов",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Information
-                );
-
-                if (openFolderResult == MessageBoxResult.Yes)
-                {
-                    try
-                    {
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-                        {
-                            FileName = outDir,
-                            UseShellExecute = true
-                        });
-                    }
-                    catch { }
-                }
-
-                Close();
+                progress.UpdateProgress("Экспорт завершён", 100);
             }
             catch (Exception ex)
             {
-                progress.Close();
-                MessageBox.Show($"Произошла ошибка при экспорте:\n{ex.Message}", "Ошибка экспорта", MessageBoxButton.OK, MessageBoxImage.Error);
-                Show();
+                failure = ex;
             }
+            finally
+            {
+                _exporting = false;
+                progress.Close();
+                ExportContent.IsEnabled = true;
+            }
+
+            if (failure != null)
+            {
+                MessageBox.Show(this, failure.Message, "BIMBCC | Ошибка экспорта", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            var openFolder = MessageBox.Show(this,
+                $"Экспорт завершён. Листов в комплекте — {selectedItems.Count}.\n{TxtStatus.Text}\n\n{outDir}\n\nОткрыть папку с файлами?",
+                "BIMBCC | Экспорт листов", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            if (openFolder == MessageBoxResult.Yes)
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = outDir,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception error)
+                {
+                    MessageBox.Show(this, error.Message, "Не удалось открыть папку", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            }
+            DialogResult = true;
         }
     }
 
@@ -519,18 +546,19 @@ namespace BCCPlugIn
             double maxDim = Math.Max(widthMm, heightMm);
             double minDim = Math.Min(widthMm, heightMm);
 
-            if (Math.Abs(minDim - 210) < 15 && Math.Abs(maxDim - 297) < 15) return "A4";
-            if (Math.Abs(minDim - 297) < 15 && Math.Abs(maxDim - 420) < 15) return "A3";
-            if (Math.Abs(minDim - 420) < 15 && Math.Abs(maxDim - 594) < 15) return "A2";
-            if (Math.Abs(minDim - 594) < 15 && Math.Abs(maxDim - 841) < 15) return "A1";
-            if (Math.Abs(minDim - 841) < 15 && Math.Abs(maxDim - 1189) < 15) return "A0";
+            bool Matches(double shortSide, double longSide) =>
+                Math.Abs(minDim - shortSide) <= 1.5 && Math.Abs(maxDim - longSide) <= 1.5;
+            if (Matches(210, 297)) return "A4";
+            if (Matches(297, 420)) return "A3";
+            if (Matches(420, 594)) return "A2";
+            if (Matches(594, 841)) return "A1";
+            if (Matches(841, 1189)) return "A0";
+            if (Matches(297, 630)) return "A4×3";
+            if (Matches(297, 841)) return "A4×4";
+            if (Matches(420, 891)) return "A3×3";
+            if (Matches(420, 1189)) return "A3×4";
 
-            if (Math.Abs(minDim - 297) < 15 && Math.Abs(maxDim - 630) < 15) return "A4x3";
-            if (Math.Abs(minDim - 297) < 15 && Math.Abs(maxDim - 841) < 15) return "A4x4";
-            if (Math.Abs(minDim - 420) < 15 && Math.Abs(maxDim - 841) < 15) return "A3x3";
-            if (Math.Abs(minDim - 420) < 15 && Math.Abs(maxDim - 1189) < 15) return "A3x4";
-
-            return $"{Math.Round(maxDim)}x{Math.Round(minDim)}";
+            return $"{widthMm:0.#}×{heightMm:0.#}";
         }
     }
 }

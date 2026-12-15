@@ -40,19 +40,11 @@ namespace BCCPlugIn
 
                 PushButtonData sheetExportButtonData = new PushButtonData("BccSheetExportButton", "Экспорт\nлистов", thisAssemblyPath, typeof(SheetExportCommand).FullName)
                 {
-                    ToolTip = "Пакетный экспорт листов в PDF, DWG, DWF и растровые изображения без искажения шрифтов (аналог DiRoots ProSheets).",
+                    ToolTip = "Экспорт листов в PDF, DWG, DWF и изображения. Режим «PDF для ГОСТ» печатает листы разных форматов через PDF24 по отдельности или одним комплектом.",
                     LargeImage = getIcon("pdf_export_icon", false),
                     Image = getIcon("pdf_export_icon", true)
                 };
                 exportPanel.AddItem(sheetExportButtonData);
-
-                PushButtonData gostPdfButton = new PushButtonData("BccGostPdfPrintButton", "PDF для\nГОСТ", thisAssemblyPath, typeof(GostPdfPrintCommand).FullName)
-                {
-                    ToolTip = "Печать открытого листа через PDF24 для корректного отображения символов в GOST Common и ISOCPEUR.",
-                    LargeImage = getIcon("pdf_export_icon", false),
-                    Image = getIcon("pdf_export_icon", true)
-                };
-                exportPanel.AddItem(gostPdfButton);
 
                 PushButtonData schedulePackButtonData = new PushButtonData("BccSchedulePackButton", "Пакет\nспецификаций", thisAssemblyPath, typeof(SchedulePackCommand).FullName)
                 {

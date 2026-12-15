@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>3.38.0</Version>
+    <Version>3.39.0</Version>
+    <!-- A second, independent source checkout can live under the project directory. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);BCC PlugIn\**</DefaultItemExcludes>
     <TargetFramework>net48</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>

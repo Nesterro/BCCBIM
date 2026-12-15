@@ -84,11 +84,61 @@ namespace BCCPlugIn
             return SanitizeFileName(combined);
         }
 
+        public static void ExportPdf(Document doc, List<SheetExportItem> items, string outputDir, PdfExportSettings settings,
+            UnifiedExportProfile profile, Action<string, double> onProgress)
+        {
+            if (items == null || items.Count == 0) return;
+            outputDir = Path.GetFullPath(outputDir);
+            Directory.CreateDirectory(outputDir);
+            if (settings.UseNativeEngine)
+                ExportPdfNative(doc, items, outputDir, settings, profile, onProgress);
+            else
+                GostPdfBatch.Export(doc, items, outputDir, settings, profile, onProgress);
+        }
+
+        internal static string[] PdfPaths(Document doc, List<SheetExportItem> items, string outputDir,
+            PdfExportSettings settings, UnifiedExportProfile profile)
+        {
+            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var names = settings.CombineSheets
+                ? new[] { settings.CombinedFileName }
+                : items.Select(i => BuildFileName(i, doc, profile)).ToArray();
+            var destinations = new List<string>();
+            foreach (var name in names)
+            {
+                var stem = SanitizeFileName(name).TrimEnd(' ', '.');
+                if (stem.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                    stem = stem.Substring(0, stem.Length - 4).TrimEnd(' ', '.');
+                if (string.IsNullOrWhiteSpace(stem)) stem = "Лист";
+                if (System.Text.RegularExpressions.Regex.IsMatch(stem, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase)) stem = "_" + stem;
+                int maxLength = Math.Min(210, 240 - outputDir.Length);
+                if (maxLength < 10) throw new IOException("Выберите папку с более коротким путём.");
+                if (stem.Length > maxLength) stem = stem.Substring(0, maxLength).TrimEnd(' ', '.');
+                int suffix = 1;
+                string path = Path.Combine(outputDir, stem + ".pdf");
+                while (taken.Contains(path) || File.Exists(path) || Directory.Exists(path))
+                    path = Path.Combine(outputDir, $"{stem} ({++suffix}).pdf");
+                taken.Add(path);
+                destinations.Add(path);
+            }
+            return destinations.ToArray();
+        }
+
         public static void ExportPdfNative(Document doc, List<SheetExportItem> items, string outputDir, PdfExportSettings settings, UnifiedExportProfile profile, Action<string, double> onProgress)
         {
             if (items == null || items.Count == 0) return;
 
+            void Export() => WriteNativePdf(doc, items, outputDir, settings, profile, onProgress);
+            if (System.Drawing.Printing.PrinterSettings.InstalledPrinters.Count == 0) Export();
+            else GostPdfSheetPrinter.WithTemporarySettings(doc, _ => Export());
+        }
+
+        private static void WriteNativePdf(Document doc, List<SheetExportItem> items, string outputDir,
+            PdfExportSettings settings, UnifiedExportProfile profile, Action<string, double> onProgress)
+        {
             var viewIds = items.Select(i => i.SheetId).ToList();
+            var paths = PdfPaths(doc, items, outputDir, settings, profile);
 
             using (Transaction trans = new Transaction(doc, "BIMBCC PDF Sanitization"))
             {
@@ -99,9 +149,9 @@ namespace BCCPlugIn
                     doc.Regenerate();
                 }
 
-                PDFExportOptions pdfOptions = new PDFExportOptions
+                using var pdfOptions = new PDFExportOptions
                 {
-                    Combine = settings.CombineSheets,
+                    Combine = true, // Revit respects FileName only in combined mode, even for one sheet.
                     PaperFormat = ExportPaperFormat.Default, // Auto-crop to exact titleblock dimensions!
                     PaperPlacement = PaperPlacementType.Center,
                     ZoomType = ZoomType.Zoom,
@@ -120,9 +170,9 @@ namespace BCCPlugIn
 
                 if (settings.CombineSheets)
                 {
-                    pdfOptions.FileName = SanitizeFileName(settings.CombinedFileName);
+                    pdfOptions.FileName = Path.GetFileNameWithoutExtension(paths[0]);
                     onProgress?.Invoke("Экспорт объединенного PDF документа...", 50);
-                    doc.Export(outputDir, viewIds, pdfOptions);
+                    if (!doc.Export(outputDir, viewIds, pdfOptions)) throw new IOException("Revit не создал общий PDF.");
                 }
                 else
                 {
@@ -130,14 +180,14 @@ namespace BCCPlugIn
                     for (int i = 0; i < total; i++)
                     {
                         var item = items[i];
-                        string baseName = BuildFileName(item, doc, profile);
+                        string baseName = Path.GetFileNameWithoutExtension(paths[i]);
                         pdfOptions.FileName = baseName;
 
                         double pct = ((double)(i + 1) / total) * 100;
                         onProgress?.Invoke($"Экспорт PDF ({i + 1} из {total}): {baseName}...", pct);
 
                         var singleIdList = new List<ElementId> { item.SheetId };
-                        doc.Export(outputDir, singleIdList, pdfOptions);
+                        if (!doc.Export(outputDir, singleIdList, pdfOptions)) throw new IOException($"Revit не создал PDF листа {item.SheetNumber}.");
                     }
                 }
 
