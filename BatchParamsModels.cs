@@ -240,6 +240,76 @@ namespace BCCPlugIn
     }
 
     [DataContract]
+    public class BatchParamsConfig
+    {
+        [DataMember]
+        public string Name { get; set; } = "Конфигурация параметров BIMBCC";
+
+        [DataMember]
+        public string FopFilePath { get; set; } = "";
+
+        [DataMember]
+        public string CreatedDate { get; set; } = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+
+        [DataMember]
+        public List<string> SelectedCategories { get; set; } = new List<string>();
+
+        [DataMember]
+        public List<SharedParamItem> Parameters { get; set; } = new List<SharedParamItem>();
+
+        public static void SaveConfig(string filePath, BatchParamsConfig config)
+        {
+            string dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+            using (FileStream fs = new FileStream(filePath, FileMode.Create, FileAccess.Write))
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(BatchParamsConfig));
+                ser.WriteObject(fs, config);
+            }
+        }
+
+        public static BatchParamsConfig LoadConfig(string filePath)
+        {
+            if (!File.Exists(filePath)) return null;
+
+            try
+            {
+                using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read))
+                {
+                    DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(BatchParamsConfig));
+                    var cfg = ser.ReadObject(fs) as BatchParamsConfig;
+                    if (cfg != null && cfg.Parameters != null && cfg.Parameters.Count > 0)
+                    {
+                        return cfg;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read))
+                {
+                    DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(BatchParamsPreset));
+                    var preset = ser.ReadObject(fs) as BatchParamsPreset;
+                    if (preset != null && preset.Items != null)
+                    {
+                        return new BatchParamsConfig
+                        {
+                            Name = preset.Name,
+                            Parameters = preset.Items
+                        };
+                    }
+                }
+            }
+            catch { }
+
+            return null;
+        }
+    }
+
+    [DataContract]
     public class BatchParamsPreset
     {
         [DataMember]
@@ -251,7 +321,7 @@ namespace BCCPlugIn
         public static void SavePreset(string filePath, BatchParamsPreset preset)
         {
             string dir = Path.GetDirectoryName(filePath);
-            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
             using (FileStream fs = new FileStream(filePath, FileMode.Create, FileAccess.Write))
             {

@@ -46,6 +46,14 @@ namespace BCCPlugIn
                 };
                 exportPanel.AddItem(sheetExportButtonData);
 
+                PushButtonData gostPdfButton = new PushButtonData("BccGostPdfPrintButton", "PDF для\nГОСТ", thisAssemblyPath, typeof(GostPdfPrintCommand).FullName)
+                {
+                    ToolTip = "Печать открытого листа через PDF24 для корректного отображения символов в GOST Common и ISOCPEUR.",
+                    LargeImage = getIcon("pdf_export_icon", false),
+                    Image = getIcon("pdf_export_icon", true)
+                };
+                exportPanel.AddItem(gostPdfButton);
+
                 PushButtonData schedulePackButtonData = new PushButtonData("BccSchedulePackButton", "Пакет\nспецификаций", thisAssemblyPath, typeof(SchedulePackCommand).FullName)
                 {
                     ToolTip = "Пакетный экспорт спецификаций проекта в CSV / TXT формат.",
@@ -53,6 +61,14 @@ namespace BCCPlugIn
                     Image = getIcon("schedule_pack_icon", true)
                 };
                 exportPanel.AddItem(schedulePackButtonData);
+
+                PushButtonData landXmlButtonData = new PushButtonData("BccLandXmlButton", "Топография\nCivil XML", thisAssemblyPath, typeof(LandXmlImportCommand).FullName)
+                {
+                    ToolTip = "Импорт рельефа и поверхностей из XML (LandXML Autodesk Civil 3D) в Toposolid или 3D TIN сетку.",
+                    LargeImage = getIcon("cad_manager_icon", false),
+                    Image = getIcon("cad_manager_icon", true)
+                };
+                exportPanel.AddItem(landXmlButtonData);
 
                 // ----------------------------------------------------
                 // 2. Panel "Моделирование"
@@ -68,6 +84,14 @@ namespace BCCPlugIn
                     Image = getIcon("hangers_icon", true)
                 };
                 modelPanel.AddItem(hangersButtonData);
+
+                PushButtonData ductSplitterButtonData = new PushButtonData("BccDuctSplitterButton", "Разрезка\nвоздуховодов", thisAssemblyPath, typeof(DuctSplitterCommand).FullName)
+                {
+                    ToolTip = "Автоматическая разрезка воздуховодов на сегменты заданной длины с установкой соединительных муфт.",
+                    LargeImage = getIcon("mep_align_icon", false),
+                    Image = getIcon("mep_align_icon", true)
+                };
+                modelPanel.AddItem(ductSplitterButtonData);
 
                 PushButtonData openingsButtonData = new PushButtonData("BccOpeningsButton", "Задание на\nотверстия", thisAssemblyPath, typeof(OpeningsCommand).FullName)
                 {
@@ -140,6 +164,14 @@ namespace BCCPlugIn
                     Image = getIcon("view_in_3d_icon", true)
                 };
                 viewsPanel.AddItem(viewIn3dButtonData);
+
+                PushButtonData systemSchemesButton = new PushButtonData("BccSystemSchemesButton", "3D-схемы\nсистем", thisAssemblyPath, typeof(SystemSchemesCommand).FullName)
+                {
+                    ToolTip = "Создание 3D-видов вентиляции и трубопроводов со скрытыми связями, импортом и посторонними категориями.",
+                    LargeImage = getIcon("view_in_3d_icon", false),
+                    Image = getIcon("view_in_3d_icon", true)
+                };
+                viewsPanel.AddItem(systemSchemesButton);
 
                 PushButtonData copyCropBoxButtonData = new PushButtonData("BccCopyCropBoxButton", "Копировать\nобрезку", thisAssemblyPath, typeof(CopyCropBoxCommand).FullName)
                 {

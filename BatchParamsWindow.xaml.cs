@@ -308,32 +308,47 @@ namespace BCCPlugIn
         {
             if (_stagedParams.Count == 0)
             {
-                MessageBox.Show(this, "Нет подготовленных параметров для сохранения в пресет.", "Предупреждение", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, "Нет подготовленных параметров для экспорта в конфигурацию.", "Предупреждение", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             Microsoft.Win32.SaveFileDialog sfd = new Microsoft.Win32.SaveFileDialog
             {
-                Filter = "Пресет параметров (*.json)|*.json",
-                Title = "Сохранить пресет параметров ModPlus/BIMBCC",
-                FileName = "Пресет_Параметров.json"
+                Filter = "Конфигурация параметров (*.bcccfg;*.json)|*.bcccfg;*.json|Все файлы (*.*)|*.*",
+                Title = "Экспортировать конфигурацию параметров BIMBCC",
+                FileName = "Конфигурация_Параметров.bcccfg"
             };
 
             if (sfd.ShowDialog() == true)
             {
                 try
                 {
-                    BatchParamsPreset preset = new BatchParamsPreset
+                    var selectedCategoryNames = _allCategories != null
+                        ? _allCategories.Where(c => c.IsSelected).Select(c => c.Name).ToList()
+                        : new List<string>();
+
+                    string currentFop = FopFilePathTextBox.Text;
+                    if (string.Equals(currentFop, "ФОП не задан в Revit. Нажмите 'Обзор ФОП (.txt)'...", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(currentFop, "Нажмите 'Обзор ФОП (.txt)' для выбора файла...", StringComparison.OrdinalIgnoreCase))
+                    {
+                        currentFop = "";
+                    }
+
+                    BatchParamsConfig config = new BatchParamsConfig
                     {
                         Name = Path.GetFileNameWithoutExtension(sfd.FileName),
-                        Items = _stagedParams.ToList()
+                        FopFilePath = currentFop,
+                        CreatedDate = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                        SelectedCategories = selectedCategoryNames,
+                        Parameters = _stagedParams.ToList()
                     };
-                    BatchParamsPreset.SavePreset(sfd.FileName, preset);
-                    MessageBox.Show(this, $"Пресет с {_stagedParams.Count} параметрами успешно сохранен!", "BIMBCC Пресет", MessageBoxButton.OK, MessageBoxImage.Information);
+
+                    BatchParamsConfig.SaveConfig(sfd.FileName, config);
+                    MessageBox.Show(this, $"Конфигурация успешно сохранена!\n\nПараметров: {_stagedParams.Count}\nКатегорий: {selectedCategoryNames.Count}\nФайл: {Path.GetFileName(sfd.FileName)}", "Экспорт конфигурации", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(this, $"Ошибка сохранения пресета:\n{ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(this, $"Ошибка экспорта конфигурации:\n{ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
             }
         }
@@ -342,30 +357,58 @@ namespace BCCPlugIn
         {
             Microsoft.Win32.OpenFileDialog ofd = new Microsoft.Win32.OpenFileDialog
             {
-                Filter = "Пресет параметров (*.json)|*.json",
-                Title = "Загрузить пресет параметров ModPlus/BIMBCC"
+                Filter = "Конфигурация параметров (*.bcccfg;*.json)|*.bcccfg;*.json|Все файлы (*.*)|*.*",
+                Title = "Импортировать конфигурацию параметров BIMBCC"
             };
 
             if (ofd.ShowDialog() == true)
             {
                 try
                 {
-                    var preset = BatchParamsPreset.LoadPreset(ofd.FileName);
-                    if (preset != null && preset.Items.Count > 0)
+                    var config = BatchParamsConfig.LoadConfig(ofd.FileName);
+                    if (config != null && config.Parameters != null && config.Parameters.Count > 0)
                     {
-                        foreach (var item in preset.Items)
+                        // 1. Restore FOP if available and valid
+                        if (!string.IsNullOrEmpty(config.FopFilePath) && File.Exists(config.FopFilePath))
+                        {
+                            FopFilePathTextBox.Text = config.FopFilePath;
+                            LoadSharedParameterFile(config.FopFilePath);
+                        }
+
+                        // 2. Restore selected categories
+                        if (config.SelectedCategories != null && config.SelectedCategories.Count > 0 && _allCategories != null)
+                        {
+                            var selectedSet = new HashSet<string>(config.SelectedCategories, StringComparer.OrdinalIgnoreCase);
+                            foreach (var cat in _allCategories)
+                            {
+                                cat.IsSelected = selectedSet.Contains(cat.Name);
+                            }
+                            FilterCategories();
+                            UpdateSelectedCategoriesCount();
+                        }
+
+                        // 3. Restore parameters into staged list
+                        int addedCount = 0;
+                        foreach (var item in config.Parameters)
                         {
                             item.IsSelected = true;
                             item.PropertyChanged += (s, ev) => UpdateStagedParamsCount();
                             _stagedParams.Add(item);
+                            addedCount++;
                         }
+
                         UpdateStagedParamsCount();
-                        MessageBox.Show(this, $"Загружено {preset.Items.Count} параметров из пресета {preset.Name}!", "BIMBCC Пресет", MessageBoxButton.OK, MessageBoxImage.Information);
+                        int totalCats = config.SelectedCategories != null ? config.SelectedCategories.Count : 0;
+                        MessageBox.Show(this, $"Конфигурация '{config.Name}' успешно загружена!\n\nДобавлено параметров: {addedCount}\nВосстановлено категорий: {totalCats}", "Импорт конфигурации", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        MessageBox.Show(this, "Файл не содержит параметров или имеет поврежденный формат.", "Предупреждение", MessageBoxButton.OK, MessageBoxImage.Warning);
                     }
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(this, $"Ошибка загрузки пресета:\n{ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(this, $"Ошибка импорта конфигурации:\n{ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
             }
         }

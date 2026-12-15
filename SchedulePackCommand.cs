@@ -84,6 +84,10 @@ namespace BCCPlugIn
                         try
                         {
                             schedule.Export(folderPath, sanitizedFileName, options);
+
+                            string fullFilePath = Path.Combine(folderPath, sanitizedFileName);
+                            PostProcessExportedScheduleFile(fullFilePath, isCsv);
+
                             exportedCount++;
                         }
                         catch { }
@@ -114,6 +118,48 @@ namespace BCCPlugIn
                 MessageBox.Show($"Произошла ошибка при экспорте спецификаций:\n{ex.Message}", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Error);
                 return Result.Failed;
             }
+        }
+
+        private void PostProcessExportedScheduleFile(string filePath, bool isCsv)
+        {
+            if (!File.Exists(filePath)) return;
+
+            try
+            {
+                string text = File.ReadAllText(filePath, System.Text.Encoding.Default);
+
+                // Fix garbled fraction corruption if « (0xAB) or » (0xBB) or Ø were mangled into ½ or ¾
+                text = text.Replace("½", "«").Replace("¾", "»");
+
+                // Normalize diameter symbols
+                text = text.Replace("⌀", "Ø").Replace("∅", "Ø").Replace("%%c", "Ø").Replace("%c", "Ø");
+
+                string[] lines = text.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (string.IsNullOrWhiteSpace(lines[i])) continue;
+
+                    string[] fields = lines[i].Split(';');
+                    for (int j = 0; j < fields.Length; j++)
+                    {
+                        string field = fields[j].Trim();
+                        string cleanField = field.Trim('"');
+
+                        // If field looks like a date-susceptible range (e.g. "1-5", "1-2", "5-4", "4-8", "01.05", "01-02")
+                        if (System.Text.RegularExpressions.Regex.IsMatch(cleanField, @"^\d{1,2}-\d{1,2}$") ||
+                            System.Text.RegularExpressions.Regex.IsMatch(cleanField, @"^\d{1,2}\.\d{1,2}$"))
+                        {
+                            // Wrap in quotes and formula string to prevent Excel auto-date conversion
+                            fields[j] = $"=\"{cleanField}\"";
+                        }
+                    }
+                    lines[i] = string.Join(";", fields);
+                }
+
+                // Write with UTF-8 BOM encoding so Microsoft Excel & Windows tools open it natively with Russian Cyrillic code page
+                File.WriteAllLines(filePath, lines, new System.Text.UTF8Encoding(true));
+            }
+            catch { }
         }
 
         private string SanitizeFileName(string name)
